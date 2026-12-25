@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { carryForward } from "./carry.js";
 import { readFile, writeFile, mkdir, stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -197,6 +198,7 @@ function sanitizeTasks(tasks) {
           id: String(task.id || randomUUID()),
           text: String(task.text || "").trim().slice(0, 120),
           completed: Boolean(task.completed),
+          ...(task.completed && task.cleared ? { cleared: true } : {}),
           ...(typeof task.carriedFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(task.carriedFrom)
             ? { carriedFrom: task.carriedFrom }
             : {}),
@@ -254,25 +256,7 @@ function shiftDateKey(dateKey, days) {
 }
 
 function carryIncompleteTasksToDate(targetDateKey) {
-  const sourceDateKey = shiftDateKey(targetDateKey, -1);
-  const sourceTasks = state.tasks[sourceDateKey] || [];
-  const targetTasks = state.tasks[targetDateKey] || [];
-  const incompleteSourceTasks = sourceTasks.filter((task) => !task.completed);
-  const incompleteSourceIds = new Set(incompleteSourceTasks.map((task) => task.id));
-  const nextTargetTasks = targetTasks.filter(
-    (task) => task.carriedFrom !== sourceDateKey || incompleteSourceIds.has(task.id),
-  );
-  const existingTargetIds = new Set(nextTargetTasks.map((task) => task.id));
-
-  for (const task of incompleteSourceTasks) {
-    if (!existingTargetIds.has(task.id)) {
-      nextTargetTasks.push({ ...task, completed: false, carriedFrom: sourceDateKey });
-    }
-  }
-
-  const changed = JSON.stringify(nextTargetTasks) !== JSON.stringify(targetTasks);
-  if (changed) state.tasks[targetDateKey] = nextTargetTasks;
-  return changed;
+  return carryForward(state.tasks, targetDateKey);
 }
 
 function tomorrowDateKey() {
@@ -341,6 +325,7 @@ function eveningEmail() {
 }
 
 function morningEmail(dateKey) {
+  carryIncompleteTasksToDate(dateKey);
   const tasks = (state.tasks[dateKey] || []).filter((task) => !task.completed);
   const content = tasks.length
     ? `<ol style="margin:0;padding-left:24px;color:#1d2926;font-size:16px;line-height:1.8">${tasks
@@ -411,13 +396,12 @@ async function runScheduler(now = new Date()) {
       const eventTotal = eventHours * 60 + eventMinutes;
       const isDue = currentTotal >= eventTotal && currentTotal < eventTotal + 15;
       if (isDue && !state.emailLog[logKey]) {
-        const carriedTasks = event.type === "morning" && carryIncompleteTasksToDate(local.date);
         const result = await sendEmail(event.message());
         state.emailLog[logKey] = {
           sentAt: now.toISOString(),
           id: result.id || "preview",
         };
-        if (carriedTasks || state.emailLog[logKey]) await persistState();
+        await persistState();
         console.log(`Sent ${event.type} email to ${RECIPIENT_EMAIL}`);
       }
     }

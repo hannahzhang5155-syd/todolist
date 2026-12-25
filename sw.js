@@ -1,9 +1,10 @@
-const CACHE_NAME = "tomorrow-list-v3";
+const CACHE_NAME = "tomorrow-list-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./carry.js",
   "./manifest.webmanifest",
   "./icon.svg",
 ];

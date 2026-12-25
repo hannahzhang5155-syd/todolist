@@ -1,3 +1,4 @@
+import { carryForward } from "./carry.js";
 const STORAGE_KEY = "tomorrow-list:v1";
 const BACKUP_KEY = "tomorrow-list:backup";
 const TOKEN_KEY = "tomorrow-list:access-token";
@@ -175,34 +176,11 @@ function shiftDateKey(value, days) {
   return date.toISOString().slice(0, 10);
 }
 
-function carryIncompleteTasks(sourceDateKey, targetDateKey) {
-  const sourceTasks = state.tasks[sourceDateKey] || [];
-  const targetTasks = state.tasks[targetDateKey] || [];
-  const incompleteSourceTasks = sourceTasks.filter((task) => !task.completed);
-  const incompleteSourceIds = new Set(incompleteSourceTasks.map((task) => task.id));
-  const nextTargetTasks = targetTasks.filter(
-    (task) => task.carriedFrom !== sourceDateKey || incompleteSourceIds.has(task.id),
-  );
-  const existingTargetIds = new Set(nextTargetTasks.map((task) => task.id));
-
-  for (const task of incompleteSourceTasks) {
-    if (!existingTargetIds.has(task.id)) {
-      nextTargetTasks.push({ ...task, completed: false, carriedFrom: sourceDateKey });
-    }
-  }
-
-  const changed = JSON.stringify(nextTargetTasks) !== JSON.stringify(targetTasks);
-  if (changed) state.tasks[targetDateKey] = nextTargetTasks;
-  return changed;
-}
-
 function applyCarryoversFor(date) {
   const todayKey = dateKey(date);
-  const yesterdayKey = shiftDateKey(todayKey, -1);
-  const tomorrowKey = shiftDateKey(todayKey, 1);
-  const carriedToToday = carryIncompleteTasks(yesterdayKey, todayKey);
-  const carriedToTomorrow = carryIncompleteTasks(todayKey, tomorrowKey);
-  return carriedToToday || carriedToTomorrow;
+  const todayChanged = carryForward(state.tasks, todayKey);
+  const tomorrowChanged = carryForward(state.tasks, shiftDateKey(todayKey, 1));
+  return todayChanged || tomorrowChanged;
 }
 
 function parseDateKey(value) {
@@ -231,13 +209,14 @@ function formatDate(date, options) {
 }
 
 function getTasks(view = activeView) {
-  return state.tasks[dateKey(getDateForView(view))] || [];
+  return (state.tasks[dateKey(getDateForView(view))] || []).filter(task => !task.cleared);
 }
 
 function setTasks(tasks, view = activeView) {
   const currentDateKey = dateKey(getDateForView(view));
-  state.tasks[currentDateKey] = tasks;
-  carryIncompleteTasks(currentDateKey, shiftDateKey(currentDateKey, 1));
+  const cleared = (state.tasks[currentDateKey] || []).filter(task => task.cleared);
+  state.tasks[currentDateKey] = [...tasks, ...cleared];
+  carryForward(state.tasks, shiftDateKey(currentDateKey, 1));
   saveState();
 }
 
@@ -455,7 +434,7 @@ elements.addForm.addEventListener("submit", (event) => {
 });
 
 elements.clearCompletedButton.addEventListener("click", () => {
-  setTasks(getTasks().filter((task) => !task.completed));
+  setTasks(getTasks().map(task => task.completed ? { ...task, cleared: true } : task));
   render();
   showToast("已清除完成事项");
 });
